@@ -140,7 +140,8 @@ public class SimulationRunner
         SYSTEM_AUTH_DEFAULT_RF.setInt(3);
         DISABLE_GOSSIP_ENDPOINT_REMOVAL.setBoolean(true);
         MEMTABLE_OVERHEAD_SIZE.setInt(100);
-        METRICS_THREAD_LOCAL_GC_CLEANUP.setBoolean(false); // GC timing is not deterministic
+        // ThreadLocalMetrics reads this once, when an instance first loads it, so it must be set before any instance starts
+        METRICS_THREAD_LOCAL_GC_CLEANUP.setBoolean(false);
         IGNORE_MISSING_NATIVE_FILE_HINTS.setBoolean(true);
         ORG_APACHE_CASSANDRA_DISABLE_MBEAN_REGISTRATION.setBoolean(true);
         TEST_JVM_DTEST_DISABLE_SSL.setBoolean(true); // to support easily running without netty from dtest-jar
