@@ -1178,6 +1178,14 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
         return sb.toString();
     }
 
+    // threads of other instances of the same cluster (which are shut down concurrently) can share the group's parent,
+    // e.g. in the simulator where the calling thread's group is the instance's own group
+    private boolean isOtherInstanceThread(Thread thread)
+    {
+        ClassLoader loader = thread.getContextClassLoader();
+        return loader != null && loader != classLoader && loader.getClass().getName().equals(classLoader.getClass().getName());
+    }
+
     // excludes the calling group's threads, and includes all other threads of the group's parents
     // parameter is expected to be the isolatedExecutor group, which is a direct child of the instance's group
     private List<Thread> awaitInstanceThreadsExit(ThreadGroup group, long timeout, TimeUnit unit)
@@ -1199,7 +1207,7 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
             for (int i = 0 ; i < inCount ; ++i)
             {
                 Thread thread = threads[i];
-                if (thread.getThreadGroup() == group || !thread.isAlive())
+                if (thread.getThreadGroup() == group || !thread.isAlive() || isOtherInstanceThread(thread))
                     continue;
 
                 threads[count++] = thread;
