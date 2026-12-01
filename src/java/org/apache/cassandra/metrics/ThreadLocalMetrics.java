@@ -48,6 +48,7 @@ import io.netty.util.concurrent.FastThreadLocalThread;
 import static com.google.common.collect.ImmutableList.of;
 import static org.apache.cassandra.concurrent.ExecutorFactory.Global.executorFactory;
 import static org.apache.cassandra.concurrent.InfiniteLoopExecutor.SimulatorSafe.UNSAFE;
+import static org.apache.cassandra.config.CassandraRelevantProperties.METRICS_THREAD_LOCAL_GC_CLEANUP;
 import static org.apache.cassandra.utils.ExecutorUtils.shutdownAndWait;
 
 /**
@@ -115,6 +116,10 @@ public class ThreadLocalMetrics
     private static volatile AtomicLongArray summaryValues = new AtomicLongArray(INITIAL_COUNTERS_CAPACITY);
 
     private static final Shutdownable cleaner;
+    // Reclaiming ids when the garbage collector finds their owners unreachable makes the set of live references, and
+    // so the work done on the cleaner thread, depend on GC timing. The simulator needs identical runs to behave
+    // identically, so it turns this off: ids and per-thread values are then simply never reclaimed.
+    private static final boolean GC_CLEANUP = METRICS_THREAD_LOCAL_GC_CLEANUP.getBoolean();
     private static final Set<PhantomReference<Object>> phantomReferences = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final ReferenceQueue<Object> referenceQueue = new ReferenceQueue<>();
 
@@ -181,11 +186,15 @@ public class ThreadLocalMetrics
 
     static void destroyWhenUnreachable(Object referent, int metricId)
     {
+        if (!GC_CLEANUP)
+            return;
         phantomReferences.add(new MetricIdReference(referent, referenceQueue, metricId));
     }
 
     static void destroyWhenUnreachable(Object referent, MetricCleaner metricCleaner)
     {
+        if (!GC_CLEANUP)
+            return;
         phantomReferences.add(new MetricCleanerReference(referent, referenceQueue, metricCleaner));
     }
 

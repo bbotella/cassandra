@@ -18,6 +18,7 @@
 
 package org.apache.cassandra.simulator.debug;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -65,7 +66,9 @@ public class SelfReconcile
 
     static class InterceptReconciler implements InterceptorOfConsequences, Supplier<RandomSource>, SimulatedTime.Listener
     {
+        static final int RECENT_EVENTS = 12;
         final List<Object> events = new ArrayList<>();
+        final ArrayDeque<String> recent = new ArrayDeque<>(); // the last events both runs agreed on
         final boolean withRngCallsites;
         int counter = 0;
         boolean verifyUninterceptedRng;
@@ -164,7 +167,15 @@ public class SelfReconcile
                     String e0 = normalise(event0.toString());
                     String e1 = normalise(event1.toString());
                     if (!e0.equals(e1))
+                    {
+                        // failWithOOM kills the JVM, so record what diverged first
+                        logger.error("Self reconcile diverged.\nFirst run:  {}\nSecond run: {}\nPrecedingly agreed events:\n  {}",
+                                     e0, e1, String.join("\n  ", recent));
                         throw failWithOOM();
+                    }
+                    if (recent.size() == RECENT_EVENTS)
+                        recent.removeFirst();
+                    recent.addLast(e0);
                 }
                 finally
                 {
