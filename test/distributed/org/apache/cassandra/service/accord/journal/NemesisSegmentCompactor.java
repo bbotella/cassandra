@@ -19,6 +19,7 @@
 package org.apache.cassandra.service.accord.journal;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -29,6 +30,7 @@ import org.apache.cassandra.db.SerializationHeader;
 import org.apache.cassandra.db.rows.EncodingStats;
 import org.apache.cassandra.io.sstable.Descriptor;
 import org.apache.cassandra.io.sstable.SSTableTxnWriter;
+import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.service.accord.serializers.Version;
 
 /**
@@ -101,8 +103,10 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
                 // a writer that was never picked has no partitions, so it cannot be finished (no first/last key)
                 if (!everWritten.contains(writer))
                     continue;
+                // only forget the writer once it is committed; until then the finally block must still abort it
+                Collection<SSTableReader> finished = writer.finish(true);
                 writers[i] = null;
-                cfs.addSSTables(writer.finish(true));
+                cfs.addSSTables(finished);
                 writer.close();
             }
         }
@@ -123,7 +127,10 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
     Throwable cleanupWriter(Throwable t)
     {
         for (SSTableTxnWriter writer : writers)
-            t = writer.abort(t);
+        {
+            if (writer != null)
+                t = writer.abort(t);
+        }
         return t;
     }
 }
