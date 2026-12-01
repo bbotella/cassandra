@@ -427,6 +427,7 @@ public enum CassandraRelevantProperties
     MEMTABLE_TRIE_SIZE_LIMIT("cassandra.trie_size_limit_mb"),
 
     METRICS_REPORTER_CONFIG_FILE("cassandra.metricsReporterConfigFile"),
+    METRICS_THREAD_LOCAL_GC_CLEANUP("cassandra.metrics.thread_local_gc_cleanup", "true"),
     /** Defines the maximum number of unique timed out queries that will be reported in the logs. Use a negative number to remove any limit. */
     MONITORING_MAX_OPERATIONS("cassandra.monitoring_max_operations", "50"),
     /** Defines the interval for reporting any operations that have timed out. */
