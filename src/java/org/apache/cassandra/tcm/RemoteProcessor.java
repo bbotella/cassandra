@@ -275,13 +275,22 @@ public final class RemoteProcessor implements Processor
     {
         Promise<RSP> future = AsyncPromise.uncancellable();
         sendWithRetries(verb, request, check, future, candidates, retry);
+        return await(verb, future, retry);
+    }
+
+    @VisibleForTesting
+    static <RSP> RSP await(Verb verb, Promise<RSP> future, Retry retry)
+    {
         try
         {
             // A bounded retry policy must bound the caller too: if retries or message expiries can no longer be
             // scheduled (e.g. while shutting down) the future may otherwise never be completed
             if (retry.deadlineNanos == Long.MAX_VALUE)
                 return future.get();
-            return future.get(Math.max(0, retry.remainingNanos()) + DEADLINE_GRACE_NANOS, TimeUnit.NANOSECONDS);
+            // Once the deadline passes no further attempt starts, but the last one may still be in flight. A bounded
+            // TCM_COMMIT_REQ is sent with its expiry clamped to the remaining time; other verbs use their own expiry.
+            long graceNanos = verb == Verb.TCM_COMMIT_REQ ? DEADLINE_GRACE_NANOS : Math.max(DEADLINE_GRACE_NANOS, verb.expiresAfterNanos());
+            return future.get(retry.remainingNanos() + graceNanos, TimeUnit.NANOSECONDS);
         }
         catch (InterruptedException | ExecutionException | TimeoutException e)
         {

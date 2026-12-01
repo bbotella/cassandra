@@ -27,31 +27,41 @@ import org.apache.cassandra.utils.ExecutorUtils;
 /**
  * Lazily created executor for {@link JavaBasedUDFunction}, kept outside that class so that shutting it down does not
  * initialise {@link JavaBasedUDFunction}, which loads the ECJ compiler classes and is pointless if no Java UDF ran.
+ * The executor, and its JMX registration, now appear on first use of a Java UDF rather than at class load.
  */
 public final class JavaUDFExecutor
 {
-    private static UDFExecutorService executor;
+    private static volatile UDFExecutorService executor;
 
     private JavaUDFExecutor() {}
 
-    static synchronized UDFExecutorService get()
+    static UDFExecutorService get()
     {
-        if (executor == null)
+        UDFExecutorService result = executor;
+        if (result == null)
         {
-            // use a JVM standard ExecutorService as ExecutorPlus references internal
-            // classes, which triggers AccessControlException from the UDF sandbox
-            executor = new UDFExecutorService(new NamedThreadFactory("UserDefinedFunctions",
-                                                                     Thread.MIN_PRIORITY,
-                                                                     UDFunction.udfClassLoader,
-                                                                     new SecurityThreadGroup("UserDefinedFunctions", null, UDFunction::initializeThread)),
-                                              "userfunction");
+            synchronized (JavaUDFExecutor.class)
+            {
+                result = executor;
+                if (result == null)
+                {
+                    // use a JVM standard ExecutorService as ExecutorPlus references internal
+                    // classes, which triggers AccessControlException from the UDF sandbox
+                    executor = result = new UDFExecutorService(new NamedThreadFactory("UserDefinedFunctions",
+                                                                                      Thread.MIN_PRIORITY,
+                                                                                      UDFunction.udfClassLoader,
+                                                                                      new SecurityThreadGroup("UserDefinedFunctions", null, UDFunction::initializeThread)),
+                                                               "userfunction");
+                }
+            }
         }
-        return executor;
+        return result;
     }
 
-    public static synchronized void shutdownAndWait(long timeout, TimeUnit unit) throws InterruptedException, TimeoutException
+    public static void shutdownAndWait(long timeout, TimeUnit unit) throws InterruptedException, TimeoutException
     {
-        if (executor != null)
-            ExecutorUtils.shutdownAndWait(timeout, unit, executor);
+        UDFExecutorService current = executor;
+        if (current != null)
+            ExecutorUtils.shutdownAndWait(timeout, unit, current);
     }
 }

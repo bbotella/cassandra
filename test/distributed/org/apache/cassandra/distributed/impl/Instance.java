@@ -1182,11 +1182,12 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
     // e.g. in the simulator where the calling thread's group is the instance's own group
     private boolean isOtherInstanceThread(Thread thread)
     {
+        // each instance has its own InstanceClassLoader (the class itself is shared), so compare by class name
         ClassLoader loader = thread.getContextClassLoader();
         return loader != null && loader != classLoader && loader.getClass().getName().equals(classLoader.getClass().getName());
     }
 
-    // excludes the calling group's threads, and includes all other threads of the group's parents
+    // excludes the calling group's threads, and includes all other threads of the group's parents that belong to this instance
     // parameter is expected to be the isolatedExecutor group, which is a direct child of the instance's group
     private List<Thread> awaitInstanceThreadsExit(ThreadGroup group, long timeout, TimeUnit unit)
     {
