@@ -574,9 +574,20 @@ public final class Ref<T> implements RefCounted<T>
                 if (o instanceof WeakReference & nextField.getDeclaringClass() == Reference.class)
                     continue;
 
-                Object nextObject = getFieldValue(o, nextField);
+                Object nextObject;
+                try
+                {
+                    nextObject = getFieldValue(o, nextField);
+                }
+                catch (UnreadableFieldException e)
+                {
+                    // JDK-internal records and hidden classes can be neither made accessible nor read through Unsafe.
+                    // They can't hold a reference back to a Tidy, so skip them rather than log an error.
+                    logger.trace("Skipping unreadable field {} of {}", nextField, o.getClass().getName(), e);
+                    continue;
+                }
                 if (nextObject != null)
-                    return Pair.create(getFieldValue(o, nextField), nextField);
+                    return Pair.create(nextObject, nextField);
             }
         }
 
@@ -769,7 +780,18 @@ public final class Ref<T> implements RefCounted<T>
                 throw new UnaccessibleFieldException("The value of the '" + field.getName() + "' field from " + object.getClass().getName()
                                                      + " cannot be retrieved as the field cannot be made accessible and Unsafe is unavailable");
 
-            long offset = unsafe.objectFieldOffset(field);
+            long offset;
+            try
+            {
+                offset = unsafe.objectFieldOffset(field);
+            }
+            catch (UnsupportedOperationException e)
+            {
+                // Unsafe.objectFieldOffset rejects fields of records and hidden classes (JDK 15+), e.g. the
+                // java.security.SecureClassLoader$CodeSourceKey record in JDK 21
+                throw new UnreadableFieldException("The value of the '" + field.getName() + "' field from " + object.getClass().getName()
+                                                   + " cannot be retrieved as it belongs to a record or hidden class in a module that is not open", e);
+            }
 
             boolean isFinal = Modifier.isFinal(field.getModifiers());
             boolean isVolatile = Modifier.isVolatile(field.getModifiers());
@@ -777,9 +799,26 @@ public final class Ref<T> implements RefCounted<T>
             return isFinal || isVolatile ? unsafe.getObjectVolatile(object, offset) : unsafe.getObject(object, offset);
 
         }
+        catch (UnreadableFieldException e)
+        {
+            throw e;
+        }
         catch (Throwable e)
         {
             throw new UnaccessibleFieldException("The value of the '" + field.getName() + "' field from " + object.getClass().getName() + " cannot be retrieved", e);
+        }
+    }
+
+    /**
+     * Thrown by {@link #getFieldValue} for fields that can't be read by any means (records and hidden classes in
+     * modules that are not open), as opposed to fields that are merely hard to read.
+     */
+    @VisibleForTesting
+    static class UnreadableFieldException extends UnaccessibleFieldException
+    {
+        UnreadableFieldException(String message, Throwable cause)
+        {
+            super(message, cause);
         }
     }
 
