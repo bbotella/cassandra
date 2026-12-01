@@ -72,6 +72,8 @@ import static org.apache.cassandra.tcm.ClusterMetadataService.State.REMOTE;
 public final class RemoteProcessor implements Processor
 {
     private static final Logger logger = LoggerFactory.getLogger(RemoteProcessor.class);
+    // allows the last in-flight attempt to expire and report before the caller gives up waiting
+    private static final long DEADLINE_GRACE_NANOS = TimeUnit.SECONDS.toNanos(5);
     private final Supplier<Collection<InetAddressAndPort>> discoveryNodes;
     private final LocalLog log;
 
@@ -275,9 +277,13 @@ public final class RemoteProcessor implements Processor
         sendWithRetries(verb, request, check, future, candidates, retry);
         try
         {
-            return future.get();
+            // A bounded retry policy must bound the caller too: if retries or message expiries can no longer be
+            // scheduled (e.g. while shutting down) the future may otherwise never be completed
+            if (retry.deadlineNanos == Long.MAX_VALUE)
+                return future.get();
+            return future.get(Math.max(0, retry.remainingNanos()) + DEADLINE_GRACE_NANOS, TimeUnit.NANOSECONDS);
         }
-        catch (InterruptedException | ExecutionException e)
+        catch (InterruptedException | ExecutionException | TimeoutException e)
         {
             throw new RuntimeException(e);
         }
