@@ -41,6 +41,7 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
     private final RandomSource randomSource;
     private final SSTableTxnWriter[] writers;
     private final Set<SSTableTxnWriter> written = new HashSet<>();
+    private final Set<SSTableTxnWriter> everWritten = new HashSet<>();
 
     public NemesisSegmentCompactor(Version userVersion, ColumnFamilyStore cfs, RandomSource randomSource)
     {
@@ -81,7 +82,10 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
         {
             SSTableTxnWriter writer = writers[randomSource.nextInt(writers.length)];
             if (written.add(writer))
+            {
+                everWritten.add(writer);
                 return writer;
+            }
         }
         throw new IllegalStateException(String.format("Could not pick an sstable from %s. Written: %s", Arrays.asList(writers), written));
     }
@@ -89,12 +93,30 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
     @Override
     void finishAndAddWriter()
     {
-        for (SSTableTxnWriter writer : writers)
+        try
         {
-            cfs.addSSTables(writer.finish(true));
-            writer.close();
+            for (int i = 0; i < writers.length; i++)
+            {
+                SSTableTxnWriter writer = writers[i];
+                // a writer that was never picked has no partitions, so it cannot be finished (no first/last key)
+                if (!everWritten.contains(writer))
+                    continue;
+                writers[i] = null;
+                cfs.addSSTables(writer.finish(true));
+                writer.close();
+            }
         }
-        Arrays.fill(writers, null);
+        finally
+        {
+            for (SSTableTxnWriter writer : writers)
+            {
+                if (writer != null)
+                    writer.abort(null);
+            }
+            Arrays.fill(writers, null);
+            everWritten.clear();
+            written.clear();
+        }
     }
 
     @Override
