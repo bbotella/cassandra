@@ -154,7 +154,7 @@ public class AccordJournalBurnTest extends BurnTestBase
     @Test
     public void testOne()
     {
-        long seed = System.nanoTime();
+        long seed = Long.getLong("cassandra.test.burn.seed", System.nanoTime());
         int operations = 1000;
 
         logger.info("Seed: {}", seed);
