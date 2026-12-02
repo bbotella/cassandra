@@ -19,6 +19,7 @@
 package org.apache.cassandra.utils.concurrent;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -77,6 +78,34 @@ public class RefCountedTest
         public String name()
         {
             return "test tidy";
+        }
+    }
+
+    /**
+     * Fields of hidden classes (and, since JDK 21, of records like SecureClassLoader$CodeSourceKey) in modules that
+     * are not open can be read neither reflectively nor through Unsafe. The leak detection visitor must skip them
+     * instead of failing with an error that fails tests which check for logged errors.
+     */
+    @Test
+    public void testUnreadableFieldsAreSkippedByVisitor() throws Exception
+    {
+        // a lambda in java.base is a hidden class in a module that doesn't open java.util
+        Object hidden = java.util.Comparator.comparing((String x) -> x);
+        Assert.assertTrue(hidden.getClass().getName().contains("$$Lambda"));
+        List<Field> fields = Ref.getFields(hidden.getClass());
+        Assert.assertFalse(fields.isEmpty());
+
+        Ref.InProgressVisit visit = Ref.newInProgressVisit(hidden, fields, null, "hidden");
+        try
+        {
+            // must neither throw nor return the unreadable fields
+            while (visit.nextChild() != null)
+            {
+            }
+        }
+        finally
+        {
+            Ref.returnInProgressVisit(visit);
         }
     }
 
