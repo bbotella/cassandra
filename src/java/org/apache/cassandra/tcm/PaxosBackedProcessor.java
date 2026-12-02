@@ -18,13 +18,22 @@
 
 package org.apache.cassandra.tcm;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+import com.google.common.annotations.VisibleForTesting;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +59,10 @@ import org.apache.cassandra.utils.Clock;
 import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.JVMStabilityInspector;
 import org.apache.cassandra.utils.concurrent.AsyncPromise;
+import org.apache.cassandra.utils.concurrent.Future;
 import org.apache.cassandra.utils.concurrent.Promise;
+import org.apache.cassandra.utils.concurrent.UncheckedInterruptedException;
+import org.apache.cassandra.utils.concurrent.WaitQueue;
 
 import static org.apache.cassandra.schema.DistributedMetadataLogKeyspace.tryCommit;
 
@@ -137,13 +149,12 @@ public class PaxosBackedProcessor extends AbstractLocalProcessor
                 collected.add(FBUtilities.getBroadcastAddressAndPort());
             }
 
-            iter = requests.iterator();
             long nextTimeout = Math.min(retryPolicy.deadlineNanos, Clock.Global.nanoTime() + DatabaseDescriptor.getRpcTimeout(TimeUnit.NANOSECONDS));
-            while (iter.hasNext())
-            {
-                FetchLogRequest request = iter.next();
-                if (request.condition.awaitThrowUncheckedOnInterrupt(Math.max(0, nextTimeout - Clock.Global.nanoTime()), TimeUnit.NANOSECONDS) &&
-                    request.condition.isSuccess())
+            // Handle responses as they arrive and stop as soon as there are enough of them. Waiting on each peer in
+            // turn would block for the full timeout on a peer that never answers (e.g. one whose address has changed)
+            // even when a quorum of the others has already responded.
+            awaitInCompletionOrder(requests, request -> request.condition, request -> {
+                if (request.condition.isSuccess())
                 {
                     collected.add(request.to.endpoint());
                     LogState logState = unwrap(request.condition);
@@ -153,9 +164,10 @@ public class PaxosBackedProcessor extends AbstractLocalProcessor
                             return logState.latestEpoch();
                         return o;
                     });
-                    iter.remove();
+                    requests.remove(request);
                 }
-            }
+                return collected.size() >= blockFor && (waitFor == null || highestSeen.get().isEqualOrAfter(waitFor));
+            }, nextTimeout);
 
             if (collected.size() < blockFor)
             {
@@ -172,6 +184,60 @@ public class PaxosBackedProcessor extends AbstractLocalProcessor
 
         TCMMetrics.instance.cmsLogEntriesFetched(metadata.epoch, highestSeen.get());
         throw new ReadTimeoutException(ConsistencyLevel.QUORUM, blockFor - collected.size(), blockFor, false);
+    }
+
+    /**
+     * Calls {@code onCompleted} with each item whose future completes, in the order they complete, until it returns
+     * true, every future has completed or the deadline passes. Unlike awaiting each future in turn, a future that does
+     * not complete does not delay the handling of the ones that do.
+     */
+    @VisibleForTesting
+    static <T> void awaitInCompletionOrder(Collection<T> items,
+                                           Function<T, ? extends Future<?>> futureOf,
+                                           Predicate<T> onCompleted,
+                                           long deadlineNanos)
+    {
+        List<T> pending = new ArrayList<>(items);
+        Queue<T> completed = new ConcurrentLinkedQueue<>();
+        WaitQueue waiting = WaitQueue.newWaitQueue();
+        for (T item : pending)
+        {
+            futureOf.apply(item).addListener(() -> {
+                completed.add(item);
+                waiting.signalAll();
+            });
+        }
+
+        for (int remaining = pending.size(); remaining > 0; )
+        {
+            T item = completed.poll();
+            if (item != null)
+            {
+                remaining--;
+                if (onCompleted.test(item))
+                    return;
+                continue;
+            }
+
+            // Register before re-checking so that a completion between the poll and the await is not missed
+            WaitQueue.Signal signal = waiting.register();
+            if (!completed.isEmpty())
+            {
+                signal.cancel();
+                continue;
+            }
+
+            try
+            {
+                if (!signal.awaitUntil(deadlineNanos))
+                    return;
+            }
+            catch (InterruptedException e)
+            {
+                signal.cancel();
+                throw new UncheckedInterruptedException(e);
+            }
+        }
     }
 
     private static <T> T unwrap(Promise<T> promise)
