@@ -70,6 +70,7 @@ import org.apache.cassandra.utils.concurrent.Condition;
 import org.apache.cassandra.utils.concurrent.CountDownLatch;
 import org.apache.cassandra.utils.concurrent.Future;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static org.apache.cassandra.config.CassandraRelevantProperties.ALLOW_ALTER_RF_DURING_RANGE_MOVEMENT;
 import static org.apache.cassandra.db.Keyspace.open;
@@ -81,7 +82,7 @@ import static org.apache.cassandra.distributed.shared.AssertUtils.row;
 import static org.apache.cassandra.net.Verb.READ_REPAIR_REQ;
 import static org.apache.cassandra.net.Verb.READ_REPAIR_RSP;
 import static org.apache.cassandra.net.Verb.READ_REQ;
-import static org.apache.cassandra.utils.Clock.Global.currentTimeMillis;
+import static org.apache.cassandra.utils.Clock.Global.nanoTime;
 import static org.apache.cassandra.utils.concurrent.Condition.newOneTimeCondition;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -172,7 +173,7 @@ public class ReadRepairTest extends TestBaseImpl
             cluster.get(2).executeInternal("INSERT INTO " + KEYSPACE + "." + tableName + " (pk, ck, v) VALUES (1, 1, 1)");
             assertRows(cluster.get(3).executeInternal("SELECT * FROM " + KEYSPACE + "." + tableName + " WHERE pk = 1"));
             cluster.verbs(READ_REPAIR_RSP).to(1).drop();
-            final long start = currentTimeMillis();
+            final long start = nanoTime();
             try
             {
                 cluster.coordinator(1).execute("SELECT * FROM " + KEYSPACE + "." + tableName + " WHERE pk = 1", ConsistencyLevel.ALL);
@@ -182,12 +183,12 @@ public class ReadRepairTest extends TestBaseImpl
             {
                 // the containing exception class was loaded by another class loader. Comparing the message as a workaround to assert the exception
                 assertTrue(ex.getClass().toString().contains("ReadTimeoutException"));
-                long actualTimeTaken = currentTimeMillis() - start;
+                long actualTimeTakenNanos = nanoTime() - start; // monotonic and sub-millisecond: truncated wall-clock millis can equal the timeout
                 long magicDelayAmount = 100L; // it might not be the best way to check if the time taken is around the timeout value.
                 // Due to the delays, the actual time taken from client perspective is slighly more than the timeout value
-                assertTrue(actualTimeTaken > reducedReadTimeout);
+                assertTrue(actualTimeTakenNanos > MILLISECONDS.toNanos(reducedReadTimeout));
                 // But it should not exceed too much
-                assertTrue(actualTimeTaken < reducedReadTimeout + magicDelayAmount);
+                assertTrue(actualTimeTakenNanos < MILLISECONDS.toNanos(reducedReadTimeout + magicDelayAmount));
                 assertRows(cluster.get(3).executeInternal("SELECT * FROM " + KEYSPACE + "." + tableName + " WHERE pk = 1"),
                         row(1, 1, 1)); // the partition happened when the repaired node sending back ack. The mutation should be in fact applied.
             }
