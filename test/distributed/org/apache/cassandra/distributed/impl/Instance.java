@@ -78,7 +78,7 @@ import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.QueryHandler;
 import org.apache.cassandra.cql3.QueryOptions;
 import org.apache.cassandra.cql3.QueryProcessor;
-import org.apache.cassandra.cql3.functions.JavaBasedUDFunction;
+import org.apache.cassandra.cql3.functions.JavaUDFExecutor;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.Keyspace;
 import org.apache.cassandra.db.SystemKeyspace;
@@ -1083,7 +1083,7 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
                                 () -> IndexStatusManager.instance.shutdownAndWait(1L, MINUTES),
                                 DiskErrorsHandlerService::close,
                                 () -> ThreadLocalMetrics.shutdownCleaner(1L, MINUTES),
-                                () -> JavaBasedUDFunction.shutdownAndWait(1L, MINUTES),
+                                () -> JavaUDFExecutor.shutdownAndWait(1L, MINUTES),
                                 () -> PerSSTableIndexWriter.shutdownAndWait(1L, MINUTES)
             );
 
@@ -1178,7 +1178,16 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
         return sb.toString();
     }
 
-    // excludes the calling group's threads, and includes all other threads of the group's parents
+    // threads of other instances of the same cluster (which are shut down concurrently) can share the group's parent,
+    // e.g. in the simulator where the calling thread's group is the instance's own group
+    private boolean isOtherInstanceThread(Thread thread)
+    {
+        // each instance has its own InstanceClassLoader (the class itself is shared), so compare by class name
+        ClassLoader loader = thread.getContextClassLoader();
+        return loader != null && loader != classLoader && loader.getClass().getName().equals(classLoader.getClass().getName());
+    }
+
+    // excludes the calling group's threads, and includes all other threads of the group's parents that belong to this instance
     // parameter is expected to be the isolatedExecutor group, which is a direct child of the instance's group
     private List<Thread> awaitInstanceThreadsExit(ThreadGroup group, long timeout, TimeUnit unit)
     {
@@ -1199,7 +1208,7 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
             for (int i = 0 ; i < inCount ; ++i)
             {
                 Thread thread = threads[i];
-                if (thread.getThreadGroup() == group || !thread.isAlive())
+                if (thread.getThreadGroup() == group || !thread.isAlive() || isOtherInstanceThread(thread))
                     continue;
 
                 threads[count++] = thread;

@@ -72,6 +72,8 @@ import static org.apache.cassandra.tcm.ClusterMetadataService.State.REMOTE;
 public final class RemoteProcessor implements Processor
 {
     private static final Logger logger = LoggerFactory.getLogger(RemoteProcessor.class);
+    // allows the last in-flight attempt to expire and report before the caller gives up waiting
+    private static final long DEADLINE_GRACE_NANOS = TimeUnit.SECONDS.toNanos(5);
     private final Supplier<Collection<InetAddressAndPort>> discoveryNodes;
     private final LocalLog log;
 
@@ -273,11 +275,24 @@ public final class RemoteProcessor implements Processor
     {
         Promise<RSP> future = AsyncPromise.uncancellable();
         sendWithRetries(verb, request, check, future, candidates, retry);
+        return await(verb, future, retry);
+    }
+
+    @VisibleForTesting
+    static <RSP> RSP await(Verb verb, Promise<RSP> future, Retry retry)
+    {
         try
         {
-            return future.get();
+            // A bounded retry policy must bound the caller too: if retries or message expiries can no longer be
+            // scheduled (e.g. while shutting down) the future may otherwise never be completed
+            if (retry.deadlineNanos == Long.MAX_VALUE)
+                return future.get();
+            // Once the deadline passes no further attempt starts, but the last one may still be in flight. A bounded
+            // TCM_COMMIT_REQ is sent with its expiry clamped to the remaining time; other verbs use their own expiry.
+            long graceNanos = verb == Verb.TCM_COMMIT_REQ ? DEADLINE_GRACE_NANOS : Math.max(DEADLINE_GRACE_NANOS, verb.expiresAfterNanos());
+            return future.get(retry.remainingNanos() + graceNanos, TimeUnit.NANOSECONDS);
         }
-        catch (InterruptedException | ExecutionException e)
+        catch (InterruptedException | ExecutionException | TimeoutException e)
         {
             throw new RuntimeException(e);
         }
