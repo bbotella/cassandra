@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,6 +42,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import accord.coordinate.CoordinationFailed;
+import accord.local.DeletedCommandStoresException;
+import accord.local.OverlappingCommandStoresException;
 import accord.coordinate.Invalidated;
 import accord.coordinate.Preempted;
 
@@ -101,6 +104,13 @@ public abstract class PaxosSimulation implements Simulation, ClusterActionListen
                                                                Preempted.class,
                                                                CancellationException.class,
                                                                CoordinationFailed.class,
+                                                               // consistent with AccordAgent.expectedException; e.g. a durability request while closing an epoch
+                                                               // times out, which Accord logs at ERROR and retries
+                                                               TimeoutException.class,
+                                                               // a replica rejects requests touching regained ranges / retired command stores (CASSANDRA-21212);
+                                                               // Accord logs the failure at ERROR (e.g. when retrying a bootstrap) and the sender retries
+                                                               OverlappingCommandStoresException.class,
+                                                               DeletedCommandStoresException.class,
                                                                ClosedChannelException.class,
                                                                FailureDetector.UnknownEndpointException.class,
                                                                StreamReceivedOutOfTokenRangeException.class // should always come in combination with closed channel exception

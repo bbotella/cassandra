@@ -39,6 +39,8 @@ import java.util.function.Supplier;
 import com.google.common.util.concurrent.AsyncFunction;
 import com.google.common.util.concurrent.FutureCallback;
 
+import accord.utils.async.AsyncChain;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -139,7 +141,11 @@ public class ClusterSimulation<S extends Simulation> implements AutoCloseable
                                             io.netty.util.concurrent.GenericFutureListener.class,
                                             io.netty.channel.FileRegion.class,
                                             io.netty.util.ReferenceCounted.class,
-                                            io.netty.util.concurrent.FastThreadLocal.class
+                                            io.netty.util.concurrent.FastThreadLocal.class,
+                                            // AsyncChain is shared (it is an ancestor/member of the shared Future via AsyncResult), but its
+                                            // nested marker interface is not picked up by that closure; if it were isolated, a shared
+                                            // AsyncChain default method and an isolated AsyncChains.AbstractChain would disagree on its identity
+                                            AsyncChain.Head.class
                                         };
 
     public static final Class<?>[] ISOLATE = new Class<?>[0];
