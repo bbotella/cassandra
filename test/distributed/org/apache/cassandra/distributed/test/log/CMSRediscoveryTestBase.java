@@ -89,7 +89,12 @@ public abstract class CMSRediscoveryTestBase extends TestBaseImpl
             // Some fetchCMSLog operations might temporarily fail and be retried during address changes
             String[] expectedErrors = new String[]{
             "Cannot achieve consistency level SERIAL.*",
-            "Queried for epoch Epoch\\{epoch=\\d+\\}, but could not catch up.*"
+            "Queried for epoch Epoch\\{epoch=\\d+\\}, but could not catch up.*",
+            // A CMS member that has a new address but has not yet enacted its own STARTUP still has the old
+            // address in its metadata, so it rejects a CMS log read from a peer as not owned by it. The requester is
+            // sent a failure response and falls back to fetching from CMS peers, but the FetchCMSLog handler
+            // also rethrows the ReadFailureException
+            "Operation failed - received \\d+ responses and \\d+ failures: INVALID_ROUTING from .*"
             };
             cluster.setUncaughtExceptionsFilter((node, t) -> {
                 Throwable rootCause = Throwables.getRootCause(t);
