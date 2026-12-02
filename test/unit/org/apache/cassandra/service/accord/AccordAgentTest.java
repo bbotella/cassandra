@@ -23,7 +23,9 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
+import accord.local.DeletedCommandStoresException;
 import accord.local.Node;
+import accord.local.OverlappingCommandStoresException;
 import accord.utils.RandomTestRunner;
 import accord.utils.SortedArrays.SortedArrayList;
 
@@ -32,6 +34,7 @@ import org.apache.cassandra.service.accord.api.AccordAgent;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class AccordAgentTest
@@ -103,5 +106,17 @@ public class AccordAgentTest
             assertThatThrownBy(() -> AccordAgent.nonClashingStartTime(startTime, 0, 0, timeSlice))
                 .isInstanceOf(IllegalStateException.class);
         });
+    }
+
+    /**
+     * A replica rejects requests that touch regained ranges or retired command stores with these exceptions, which are
+     * replied to the sender; they are not errors and must not be reported as uncaught.
+     */
+    @Test
+    public void testCommandStoreRejectionsAreExpected()
+    {
+        assertTrue(AccordAgent.expectedException(new OverlappingCommandStoresException()));
+        assertTrue(AccordAgent.expectedException(new DeletedCommandStoresException()));
+        assertFalse(AccordAgent.expectedException(new IllegalStateException()));
     }
 }
