@@ -19,6 +19,7 @@
 package org.apache.cassandra.service.accord.journal;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -29,6 +30,7 @@ import org.apache.cassandra.db.SerializationHeader;
 import org.apache.cassandra.db.rows.EncodingStats;
 import org.apache.cassandra.io.sstable.Descriptor;
 import org.apache.cassandra.io.sstable.SSTableTxnWriter;
+import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.service.accord.serializers.Version;
 
 /**
@@ -41,6 +43,7 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
     private final RandomSource randomSource;
     private final SSTableTxnWriter[] writers;
     private final Set<SSTableTxnWriter> written = new HashSet<>();
+    private final Set<SSTableTxnWriter> everWritten = new HashSet<>();
 
     public NemesisSegmentCompactor(Version userVersion, ColumnFamilyStore cfs, RandomSource randomSource)
     {
@@ -81,7 +84,10 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
         {
             SSTableTxnWriter writer = writers[randomSource.nextInt(writers.length)];
             if (written.add(writer))
+            {
+                everWritten.add(writer);
                 return writer;
+            }
         }
         throw new IllegalStateException(String.format("Could not pick an sstable from %s. Written: %s", Arrays.asList(writers), written));
     }
@@ -89,19 +95,42 @@ public class NemesisSegmentCompactor<V> extends AbstractSegmentCompactor<V>
     @Override
     void finishAndAddWriter()
     {
-        for (SSTableTxnWriter writer : writers)
+        try
         {
-            cfs.addSSTables(writer.finish(true));
-            writer.close();
+            for (int i = 0; i < writers.length; i++)
+            {
+                SSTableTxnWriter writer = writers[i];
+                // a writer that was never picked has no partitions, so it cannot be finished (no first/last key)
+                if (!everWritten.contains(writer))
+                    continue;
+                // only forget the writer once it is committed; until then the finally block must still abort it
+                Collection<SSTableReader> finished = writer.finish(true);
+                writers[i] = null;
+                cfs.addSSTables(finished);
+                writer.close();
+            }
         }
-        Arrays.fill(writers, null);
+        finally
+        {
+            for (SSTableTxnWriter writer : writers)
+            {
+                if (writer != null)
+                    writer.abort(null);
+            }
+            Arrays.fill(writers, null);
+            everWritten.clear();
+            written.clear();
+        }
     }
 
     @Override
     Throwable cleanupWriter(Throwable t)
     {
         for (SSTableTxnWriter writer : writers)
-            t = writer.abort(t);
+        {
+            if (writer != null)
+                t = writer.abort(t);
+        }
         return t;
     }
 }
