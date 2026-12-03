@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import com.codahale.metrics.Meter;
+
 import org.junit.BeforeClass;
 import org.junit.Test;
 

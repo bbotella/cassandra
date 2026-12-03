@@ -39,10 +39,10 @@ import java.util.function.Supplier;
 import com.google.common.util.concurrent.AsyncFunction;
 import com.google.common.util.concurrent.FutureCallback;
 
-import accord.utils.async.AsyncChain;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import accord.utils.async.AsyncChain;
 
 import org.apache.cassandra.auth.PasswordSaltSupplier;
 import org.apache.cassandra.concurrent.ExecutorFactory;
