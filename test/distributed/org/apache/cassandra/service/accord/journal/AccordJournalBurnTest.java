@@ -96,6 +96,7 @@ import org.apache.cassandra.utils.CloseableIterator;
 import static accord.impl.PrefixedIntHashKey.ranges;
 import static accord.primitives.SaveStatus.Erased;
 import static org.apache.cassandra.config.AccordConfig.RangeIndexMode.journal_sai;
+import static org.apache.cassandra.config.CassandraRelevantProperties.TEST_BURN_SEED;
 import static org.apache.cassandra.utils.TimeUUID.Generator.nextTimeUUID;
 
 public class AccordJournalBurnTest extends BurnTestBase
@@ -154,7 +155,7 @@ public class AccordJournalBurnTest extends BurnTestBase
     @Test
     public void testOne()
     {
-        long seed = Long.getLong("cassandra.test.burn.seed", System.nanoTime());
+        long seed = TEST_BURN_SEED.getLong(System.nanoTime());
         int operations = 1000;
 
         logger.info("Seed: {}", seed);
