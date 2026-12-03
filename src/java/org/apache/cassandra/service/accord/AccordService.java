@@ -792,6 +792,12 @@ public class AccordService implements IAccordService, Shutdownable
         nodeStatusCoordinator.declareStarted(READY);
     }
 
+    @VisibleForTesting
+    static boolean isSoleReplica(List<Node.Id> replicas, Node.Id self)
+    {
+        return replicas.size() == 1 && replicas.get(0).equals(self);
+    }
+
     void catchup()
     {
         AccordConfig config = DatabaseDescriptor.getAccord();
@@ -802,7 +808,13 @@ public class AccordService implements IAccordService, Shutdownable
         }
 
         BootstrapState bootstrapState = SystemKeyspace.getBootstrapState();
-        if (bootstrapState == COMPLETED)
+        if (bootstrapState == COMPLETED && isSoleReplica(node.topology().current().nodes(), node.id()))
+        {
+            // There is nobody to catch up with, and this node is not readable to itself until startup completes, so
+            // recovery of the catch-up sync point could never succeed and the CATCH_UP progress log mode would respin it.
+            logger.info("No catchup, as this node is the only Accord replica");
+        }
+        else if (bootstrapState == COMPLETED)
         {
             node.commandStores().forAllUnsafe(commandStore -> ((DefaultProgressLog)commandStore.unsafeProgressLog()).setMode(CATCH_UP));
             try
