@@ -20,8 +20,10 @@ package org.apache.cassandra.tcm;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,13 +31,18 @@ import java.util.Set;
 import org.junit.Test;
 
 import org.apache.cassandra.config.Config;
+import org.apache.cassandra.dht.Murmur3Partitioner;
+import org.apache.cassandra.distributed.test.log.ClusterMetadataTestHelper;
 import org.apache.cassandra.locator.InetAddressAndPort;
 import org.apache.cassandra.locator.Locator;
 import org.apache.cassandra.tcm.discovery.Discovery;
+import org.apache.cassandra.tcm.membership.Directory;
 import org.apache.cassandra.tcm.membership.Location;
+import org.apache.cassandra.tcm.membership.NodeAddresses;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class RemoteProcessorTest
@@ -55,6 +62,56 @@ public class RemoteProcessorTest
         returned = iter.next();
         assertFalse(discovery.contains(returned));
         assertTrue(cms.contains(returned));
+    }
+
+    @Test
+    public void definitiveCMSAnswerPromotesCandidateAlreadyQueued()
+    {
+        // A node answered NOT_CMS and the peers it knows were queued behind the original candidate. When another node
+        // then gives a definitive answer naming the CMS member, it must be tried next, not after the other peers.
+        List<InetAddressAndPort> eps = eps(6);
+        InetAddressAndPort cmsMember = eps.get(0);
+        RemoteProcessor.CandidateIterator iter = new RemoteProcessor.CandidateIterator(Collections.singleton(cmsMember), false);
+        assertEquals(cmsMember, iter.next());
+
+        iter.addCandidates(new Discovery.DiscoveredNodes(new LinkedHashSet<>(eps.subList(1, 5)), Discovery.DiscoveredNodes.Kind.KNOWN_PEERS));
+        iter.timeout(cmsMember);
+        iter.addCandidates(new Discovery.DiscoveredNodes(Collections.singleton(cmsMember), Discovery.DiscoveredNodes.Kind.CMS_ONLY));
+
+        assertEquals(cmsMember, iter.next());
+        // each candidate is still returned exactly once
+        Set<InetAddressAndPort> remaining = new HashSet<>();
+        while (iter.hasNext())
+            assertTrue(remaining.add(iter.next()));
+        assertEquals(new HashSet<>(eps.subList(1, 5)), remaining);
+    }
+
+    @Test
+    public void supersededAddressesAreReplacedByTheirCurrentOnes()
+    {
+        List<InetAddressAndPort> eps = eps(8);
+        InetAddressAndPort oldCms = eps.get(0);
+        InetAddressAndPort newCms = eps.get(1);
+        InetAddressAndPort other = eps.get(2);
+
+        Directory directory = new Directory().with(new NodeAddresses(oldCms), new Location("dc1", "rack1"));
+        ClusterMetadata metadata = ClusterMetadataTestHelper.minimalForTesting(Murmur3Partitioner.instance);
+        metadata = metadata.transformer().with(directory).build().metadata;
+        CMSLookup lookup = CMSLookup.builder(metadata)
+                                    .withOverride(metadata.directory.peerId(oldCms), oldCms, newCms)
+                                    .build();
+        assertTrue(metadata.initCMSLookup(lookup));
+
+        Discovery.DiscoveredNodes discovered = new Discovery.DiscoveredNodes(new LinkedHashSet<>(Arrays.asList(other, oldCms)),
+                                                                             Discovery.DiscoveredNodes.Kind.KNOWN_PEERS);
+        Discovery.DiscoveredNodes replaced = RemoteProcessor.replaceSupersededAddresses(discovered, metadata);
+        assertEquals(new HashSet<>(Arrays.asList(other, newCms)), replaced.nodes());
+        assertEquals(Discovery.DiscoveredNodes.Kind.KNOWN_PEERS, replaced.kind());
+
+        // nothing to do without an active lookup or without metadata
+        assertSame(discovered, RemoteProcessor.replaceSupersededAddresses(discovered, null));
+        ClusterMetadata noLookup = ClusterMetadataTestHelper.minimalForTesting(Murmur3Partitioner.instance);
+        assertSame(discovered, RemoteProcessor.replaceSupersededAddresses(discovered, noLookup));
     }
 
     @Test

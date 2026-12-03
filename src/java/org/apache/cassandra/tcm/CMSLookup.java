@@ -68,6 +68,20 @@ public class CMSLookup
         return state == State.ACTIVE;
     }
 
+    /**
+     * @return the address which has replaced the given one in a pending (not yet committed) CMS address change, or the
+     * given address itself if there is none
+     */
+    public InetAddressAndPort currentAddress(InetAddressAndPort endpoint)
+    {
+        for (Pair<InetAddressAndPort, InetAddressAndPort> override : overrides.values())
+        {
+            if (override.left.equals(endpoint))
+                return override.right;
+        }
+        return endpoint;
+    }
+
     public EndpointLookup asNodeLookup(EndpointLookup lookup)
     {
         return new EndpointLookup()
