@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -358,7 +359,7 @@ public final class RemoteProcessor implements Processor
                         break;
                     case NOT_CMS:
                         logger.debug("{} is not a member of the CMS, querying it to discover current membership", from);
-                        DiscoveredNodes cms = tryDiscover(from);
+                        DiscoveredNodes cms = replaceSupersededAddresses(tryDiscover(from), ClusterMetadata.currentNullable());
                         candidates.addCandidates(cms);
                         candidates.timeout(from);
                         logger.debug("Got CMS from {}: {}, retrying on: {}", from, cms, candidates);
@@ -401,6 +402,23 @@ public final class RemoteProcessor implements Processor
                 }
             }
         });
+    }
+
+    /**
+     * The nodes we discover may still know a CMS member by an address it has since moved away from, while we already
+     * know its new one from the temporary CMSLookup built at startup. A message sent to the old address can only expire,
+     * so use the new one instead.
+     */
+    @VisibleForTesting
+    static DiscoveredNodes replaceSupersededAddresses(DiscoveredNodes discovered, ClusterMetadata metadata)
+    {
+        if (metadata == null || !metadata.cmsLookup.isActive())
+            return discovered;
+
+        Set<InetAddressAndPort> current = new LinkedHashSet<>();
+        for (InetAddressAndPort node : discovered.nodes())
+            current.add(metadata.cmsLookup.currentAddress(node));
+        return new DiscoveredNodes(current, discovered.kind());
     }
 
     private static DiscoveredNodes tryDiscover(InetAddressAndPort ep)
@@ -462,15 +480,18 @@ public final class RemoteProcessor implements Processor
         public void addCandidates(DiscoveredNodes discoveredNodes)
         {
             if (discoveredNodes.kind() == DiscoveredNodes.Kind.CMS_ONLY)
-                discoveredNodes.nodes().forEach(this::maybeAddFirst);
+                discoveredNodes.nodes().forEach(this::addFirst);
             else
                 discoveredNodes.nodes().forEach(this::maybeAddLast);
         }
 
-        private void maybeAddFirst(InetAddressAndPort candidate)
+        // A definitive list of CMS members must be tried before anything else, including candidates already queued
+        // behind others which have since turned out not to be CMS members
+        private void addFirst(InetAddressAndPort candidate)
         {
-            if (elements.add(candidate))
-                candidates.addFirst(candidate);
+            if (!elements.add(candidate))
+                candidates.remove(candidate);
+            candidates.addFirst(candidate);
         }
 
         private void maybeAddLast(InetAddressAndPort candidate)

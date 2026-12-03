@@ -84,6 +84,23 @@ public class CMSLookupTest
     }
 
     @Test
+    public void currentAddressMapsSupersededAddressesOnly()
+    {
+        Directory directory = initDirectory();
+        ClusterMetadata metadata = ClusterMetadataTestHelper.minimalForTesting(Murmur3Partitioner.instance);
+        metadata = metadata.transformer().with(directory).build().metadata;
+        CMSLookup lookup = initLookup(metadata);
+        for (int i = 0; i < nodeCount; i++)
+        {
+            assertEquals(endpoints.get(i + nodeCount), lookup.currentAddress(endpoints.get(i)));
+            // the new addresses, and addresses it knows nothing about, are returned as they are
+            assertEquals(endpoints.get(i + nodeCount), lookup.currentAddress(endpoints.get(i + nodeCount)));
+        }
+        InetAddressAndPort unrelated = InetAddressAndPort.getByNameUnchecked("127.250.250.250");
+        assertEquals(unrelated, lookup.currentAddress(unrelated));
+    }
+
+    @Test
     public void prohibitInitialBuildWithoutOverrides()
     {
         Directory directory = initDirectory();
