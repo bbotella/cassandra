@@ -1450,7 +1450,7 @@
         <jvmarg line="-javaagent:${build.dir.lib}/jars/jamm-${jamm.version}.jar ${additionalagent}" />
         <jvmarg value="-ea"/>
         <jvmarg value="-Djava.io.tmpdir=${tmp.dir}"/>
-        <jvmarg value="-Dcassandra.debugrefcount=true"/>
+        <jvmarg value="-Dcassandra.debugrefcount=false"/>
         <!-- Pull this up for genZGC / JDK21 -->
         <jvmarg value="-Xms512M"/>
         <jvmarg value="${jvm_xss}"/>
