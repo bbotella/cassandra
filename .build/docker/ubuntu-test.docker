@@ -75,6 +75,13 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
         openjdk-8-jdk openjdk-11-jdk openjdk-17-jdk openjdk-21-jdk ant ant-optional \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# EXPERIMENT: replace the distro JDK 21 build by the latest Eclipse Temurin 21, at the path _set_java.sh expects
+RUN set -e; arch=$(dpkg --print-architecture); \
+    case "$arch" in amd64) tarch=x64;; arm64) tarch=aarch64;; *) echo "unsupported $arch"; exit 1;; esac; \
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/${tarch}/jdk/hotspot/normal/eclipse" -o /tmp/temurin21.tar.gz; \
+    rm -rf /usr/lib/jvm/java-21-openjdk-${arch}.distro; mv /usr/lib/jvm/java-21-openjdk-${arch} /usr/lib/jvm/java-21-openjdk-${arch}.distro; \
+    mkdir /usr/lib/jvm/java-21-openjdk-${arch}; tar -xzf /tmp/temurin21.tar.gz -C /usr/lib/jvm/java-21-openjdk-${arch} --strip-components=1; \
+    rm /tmp/temurin21.tar.gz; /usr/lib/jvm/java-21-openjdk-${arch}/bin/java -version
 RUN update-alternatives --remove java /usr/lib/jvm/java-8-openjdk-$(dpkg --print-architecture)/jre/bin/java
 RUN update-alternatives --install /usr/bin/java java /usr/lib/jvm/java-8-openjdk-$(dpkg --print-architecture)/bin/java 1081
 RUN update-alternatives --install /usr/bin/python python /usr/bin/python3.8 1
