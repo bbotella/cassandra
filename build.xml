@@ -1432,6 +1432,7 @@
           <pathelement location="${test.classes}"/>
         </classpath>
       </taskdef>
+      <mkdir dir="${build.test.dir}/logs"/>
       <mkdir dir="${build.test.dir}/cassandra"/>
       <mkdir dir="${build.test.output.dir}"/>
       <mkdir dir="${build.test.output.dir}/@{testtag}"/>
@@ -1461,6 +1462,9 @@
         <jvmarg value="-XX:SoftRefLRUPolicyMSPerMB=0" />
         <jvmarg value="-XX:ActiveProcessorCount=${cassandra.test.processorCount}" />
         <jvmarg value="-XX:HeapDumpPath=${build.test.dir}" />
+        <!-- Keep JVM crash reports and GC logs with the other test logs (archived by CI), so a SIGSEGV can be diagnosed -->
+        <jvmarg value="-XX:ErrorFile=${build.test.dir}/logs/hs_err_pid%p.log" />
+        <jvmarg value="-Xlog:gc*:file=${build.test.dir}/logs/gc-%p.log:time,uptime" />
         <jvmarg value="-Dcassandra.test.accord.allow_test_modes=true"/>
         <jvmarg value="-Dcassandra.test.driver.connection_timeout_ms=${test.driver.connection_timeout_ms}"/>
         <jvmarg value="-Dcassandra.test.driver.read_timeout_ms=${test.driver.read_timeout_ms}"/>
