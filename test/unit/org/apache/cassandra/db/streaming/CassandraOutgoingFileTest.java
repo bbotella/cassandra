@@ -37,17 +37,21 @@ import org.apache.cassandra.dht.Token;
 import org.apache.cassandra.io.sstable.KeyIterator;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.schema.CachingParams;
+import org.apache.cassandra.schema.CompressionParams;
 import org.apache.cassandra.schema.KeyspaceParams;
 import org.apache.cassandra.streaming.StreamOperation;
 import org.apache.cassandra.utils.ByteBufferUtil;
 
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class CassandraOutgoingFileTest
 {
     public static final String KEYSPACE = "CassandraOutgoingFileTest";
     public static final String CF_STANDARD = "Standard1";
+    public static final String CF_COMPRESSED = "Compressed1";
     public static final String CF_INDEXED = "Indexed1";
     public static final String CF_STANDARDLOWINDEXINTERVAL = "StandardLowIndexInterval";
 
@@ -61,6 +65,7 @@ public class CassandraOutgoingFileTest
         SchemaLoader.createKeyspace(KEYSPACE,
                                     KeyspaceParams.simple(1),
                                     SchemaLoader.standardCFMD(KEYSPACE, CF_STANDARD),
+                                    SchemaLoader.standardCFMD(KEYSPACE, CF_COMPRESSED).compression(CompressionParams.DEFAULT),
                                     SchemaLoader.compositeIndexCFMD(KEYSPACE, CF_INDEXED, true),
                                     SchemaLoader.standardCFMD(KEYSPACE, CF_STANDARDLOWINDEXINTERVAL)
                                                 .minIndexInterval(8)
@@ -97,6 +102,51 @@ public class CassandraOutgoingFileTest
                                                               requestedRanges, sstable.estimatedKeys());
 
         assertTrue(cof.contained(sections, sstable));
+    }
+
+    private static SSTableReader compressedSSTable()
+    {
+        ColumnFamilyStore compressed = Keyspace.open(KEYSPACE).getColumnFamilyStore(CF_COMPRESSED);
+        if (compressed.getLiveSSTables().isEmpty())
+        {
+            for (int j = 0; j < 10; j++)
+                new RowUpdateBuilder(compressed.metadata(), j, String.valueOf(j)).clustering("0")
+                                                                                .add("val", ByteBufferUtil.EMPTY_BYTE_BUFFER)
+                                                                                .build().applyUnsafe();
+            Util.flush(compressed);
+        }
+        SSTableReader reader = compressed.getLiveSSTables().iterator().next();
+        assertTrue(reader.compression);
+        return reader;
+    }
+
+    @Test
+    public void entireSSTableHeaderOmitsCompressionInfo()
+    {
+        SSTableReader sstable = compressedSSTable();
+        List<Range<Token>> requestedRanges = Arrays.asList(new Range<>(store.getPartitioner().getMinimumToken(), sstable.getLast().getToken()));
+        List<SSTableReader.PartitionPositionBounds> sections = sstable.getPositionsForRanges(requestedRanges);
+        CassandraOutgoingFile cof = new CassandraOutgoingFile(StreamOperation.BOOTSTRAP, sstable.ref(),
+                                                              sections,
+                                                              requestedRanges, sstable.estimatedKeys());
+
+        assertTrue(cof.computeShouldStreamEntireSSTables());
+        // the receiver streams the -CompressionInfo.db component as is, so the chunks must not be built or sent
+        assertNull(cof.getHeader().compressionInfo);
+    }
+
+    @Test
+    public void partialStreamHeaderKeepsCompressionInfo()
+    {
+        SSTableReader sstable = compressedSSTable();
+        List<Range<Token>> requestedRanges = Arrays.asList(new Range<>(store.getPartitioner().getMinimumToken(), sstable.getFirst().getToken()));
+        List<SSTableReader.PartitionPositionBounds> sections = sstable.getPositionsForRanges(requestedRanges);
+        CassandraOutgoingFile cof = new CassandraOutgoingFile(StreamOperation.BOOTSTRAP, sstable.ref(),
+                                                              sections,
+                                                              requestedRanges, sstable.estimatedKeys());
+
+        assertFalse(cof.computeShouldStreamEntireSSTables());
+        assertNotNull(cof.getHeader().compressionInfo);
     }
 
     @Test

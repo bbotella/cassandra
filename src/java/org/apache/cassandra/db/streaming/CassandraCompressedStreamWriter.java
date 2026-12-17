@@ -20,13 +20,11 @@ package org.apache.cassandra.db.streaming;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.apache.cassandra.io.compress.CompressionMetadata;
 import org.apache.cassandra.io.sstable.format.SSTableFormat.Components;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.io.util.ChannelProxy;
@@ -66,7 +64,7 @@ public class CassandraCompressedStreamWriter extends CassandraStreamWriter
             long progress = 0L;
 
             // we want to send continuous chunks together to minimise reads from disk and network writes
-            List<Section> sections = fuseAdjacentChunks(compressionInfo.chunks());
+            List<Section> sections = fuseAdjacentChunks(compressionInfo);
 
             int sectionIdx = 0;
 
@@ -110,33 +108,27 @@ public class CassandraCompressedStreamWriter extends CassandraStreamWriter
     }
 
     // chunks are assumed to be sorted by offset
-    private List<Section> fuseAdjacentChunks(CompressionMetadata.Chunk[] chunks)
+    private List<Section> fuseAdjacentChunks(CompressionInfo compressionInfo)
     {
-        if (chunks.length == 0)
-            return Collections.emptyList();
-
-        long start = chunks[0].offset;
-        long end = start + chunks[0].length + CRC_LENGTH;
-
         List<Section> sections = new ArrayList<>();
+        // [start, end) of the section being built; end == -1 until the first chunk is seen
+        long[] current = { 0, -1 };
 
-        for (int i = 1; i < chunks.length; i++)
-        {
-            CompressionMetadata.Chunk chunk = chunks[i];
-
-            if (chunk.offset == end)
+        compressionInfo.forEachChunk((offset, length) -> {
+            if (current[1] == -1)
             {
-                end += (chunk.length + CRC_LENGTH);
+                current[0] = offset;
             }
-            else
+            else if (offset != current[1])
             {
-                sections.add(new Section(start, end));
-
-                start = chunk.offset;
-                end = start + chunk.length + CRC_LENGTH;
+                sections.add(new Section(current[0], current[1]));
+                current[0] = offset;
             }
-        }
-        sections.add(new Section(start, end));
+            current[1] = offset + length + CRC_LENGTH;
+        });
+
+        if (current[1] != -1)
+            sections.add(new Section(current[0], current[1]));
 
         return sections;
     }

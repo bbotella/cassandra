@@ -97,7 +97,8 @@ public class CassandraOutgoingFile implements OutgoingStream
                                                     boolean shouldStreamEntireSSTable,
                                                     ComponentManifest manifest)
     {
-        CompressionInfo compressionInfo = sstable.compression
+        // the receiver of an entire sstable transfer streams the -CompressionInfo.db component as is and ignores this
+        CompressionInfo compressionInfo = sstable.compression && !shouldStreamEntireSSTable
                 ? CompressionInfo.newLazyInstance(sstable.getCompressionMetadata(), sections)
                 : null;
 
@@ -120,6 +121,12 @@ public class CassandraOutgoingFile implements OutgoingStream
     {
         Preconditions.checkArgument(stream instanceof CassandraOutgoingFile);
         return (CassandraOutgoingFile) stream;
+    }
+
+    @VisibleForTesting
+    public CassandraStreamHeader getHeader()
+    {
+        return header;
     }
 
     @VisibleForTesting

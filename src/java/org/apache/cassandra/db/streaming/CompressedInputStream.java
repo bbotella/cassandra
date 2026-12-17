@@ -20,13 +20,12 @@ package org.apache.cassandra.db.streaming;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.Iterator;
+import java.util.PrimitiveIterator;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.DoubleSupplier;
 
 import javax.annotation.Nullable;
 
-import com.google.common.collect.Iterators;
 import com.google.common.primitives.Ints;
 
 import org.apache.cassandra.db.compression.CompressionDictionary;
@@ -59,7 +58,7 @@ public class CompressedInputStream extends RebufferingInputStream implements Aut
 
     private final DataInputPlus input;
 
-    private final Iterator<CompressionMetadata.Chunk> compressedChunks;
+    private final PrimitiveIterator.OfInt compressedChunkLengths;
     private final CompressionParams compressionParams;
     private final ICompressor compressor;
 
@@ -92,7 +91,7 @@ public class CompressedInputStream extends RebufferingInputStream implements Aut
 
         compressionParams = compressionInfo.parameters();
         compressor = CompressionMetadata.resolveCompressor(compressionParams.getSstableCompressor(), dictionary);
-        compressedChunks = Iterators.forArray(compressionInfo.chunks());
+        compressedChunkLengths = compressionInfo.chunkLengths();
         compressedChunk = ByteBuffer.allocateDirect(compressionParams.chunkLength());
     }
 
@@ -138,10 +137,10 @@ public class CompressedInputStream extends RebufferingInputStream implements Aut
      */
     private void loadNextChunk() throws IOException
     {
-        if (!compressedChunks.hasNext())
+        if (!compressedChunkLengths.hasNext())
             throw new EOFException();
 
-        int chunkLength = compressedChunks.next().length;
+        int chunkLength = compressedChunkLengths.nextInt();
         chunkBytesRead += (chunkLength + 4); // chunk length + checksum or CRC length
 
         /*

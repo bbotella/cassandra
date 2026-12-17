@@ -43,6 +43,7 @@ import org.apache.cassandra.io.sstable.Component;
 import org.apache.cassandra.io.sstable.format.SSTableFormat.Components;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.io.util.DataInputPlus;
+import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.schema.CompressionParams;
 import org.apache.cassandra.schema.KeyspaceParams;
 import org.apache.cassandra.schema.TableMetadata;
@@ -51,6 +52,7 @@ import org.apache.cassandra.utils.ByteBufferUtil;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 public class CassandraStreamHeaderTest
 {
@@ -115,7 +117,12 @@ public class CassandraStreamHeaderTest
         header.compressionInfo.chunks();
         assertEquals(transferedSize, header.calculateSize());
 
-        SerializationUtils.assertSerializationCycle(header, CassandraStreamHeader.serializer);
+        // a sender which is not aware that the receiver ignores them still sends the chunks, the receiver drops them
+        CassandraStreamHeader received = SerializationUtils.cycleSerialization(header, CassandraStreamHeader.serializer, MessagingService.current_version);
+        assertNull(received.compressionInfo);
+        assertTrue(received.isEntireSSTable);
+        assertEquals(transferedSize, received.size());
+        assertEquals(header.componentManifest, received.componentManifest);
     }
 
     @Test

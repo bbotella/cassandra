@@ -25,13 +25,10 @@ import java.nio.file.NoSuchFileException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.SortedSet;
-import java.util.TreeSet;
 
 import javax.annotation.Nullable;
 
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.primitives.Longs;
 
 import org.apache.cassandra.db.TypeSizes;
 import org.apache.cassandra.db.compression.CompressionDictionary;
@@ -446,16 +443,38 @@ public class CompressionMetadata extends WrappedSharedCloseable
     }
 
     /**
-     * @param sections Collection of sections in uncompressed file
-     * @return Array of chunks which corresponds to given sections of uncompressed file, sorted by chunk offset
+     * Receives the compressed chunks selected for a set of sections, in ascending chunk offset order.
+     *
+     * @param <E> the exception the consumer may throw
      */
-    public Chunk[] getChunksForSections(Collection<SSTableReader.PartitionPositionBounds> sections)
+    @FunctionalInterface
+    public interface ChunkConsumer<E extends Exception>
     {
-        // use SortedSet to eliminate duplicates and sort by chunk offset
-        SortedSet<Chunk> offsets = new TreeSet<>((o1, o2) -> Longs.compare(o1.offset, o2.offset));
+        /**
+         * @param offset offset of the chunk in the compressed file
+         * @param length length of the compressed chunk, not including the 4 bytes of checksum
+         */
+        void accept(long offset, int length) throws E;
+    }
 
+    /**
+     * Visits, without allocating any {@link Chunk}, the chunks which correspond to the given sections of the
+     * uncompressed file, in ascending chunk offset order. A chunk spanned by several sections is visited once.
+     *
+     * @param sections sections in the uncompressed file, sorted by position and not overlapping each other
+     * @param consumer receives the offset and length of each chunk
+     */
+    public <E extends Exception> void forEachChunkForSections(Collection<SSTableReader.PartitionPositionBounds> sections,
+                                                              ChunkConsumer<E> consumer) throws E
+    {
+        long lastOffset = -1;
+        long lastUpperPosition = 0;
         for (SSTableReader.PartitionPositionBounds section : sections)
         {
+            // chunks already visited are skipped by offset, so out of order sections would silently drop chunks
+            assert section.lowerPosition >= lastUpperPosition : "sections must be sorted and not overlap: " + sections;
+            lastUpperPosition = section.upperPosition;
+
             int startIndex = (int) (section.lowerPosition / parameters.chunkLength());
 
             int endIndex = (int) (section.upperPosition / parameters.chunkLength());
@@ -466,14 +485,39 @@ public class CompressionMetadata extends WrappedSharedCloseable
             {
                 long offset = i * 8L;
                 long chunkOffset = chunkOffsets.getLong(offset);
-                long nextChunkOffset = offset + 8 == chunkOffsetsSize
-                                     ? compressedFileLength
-                                     : chunkOffsets.getLong(offset + 8);
-                offsets.add(new Chunk(chunkOffset, (int) (nextChunkOffset - chunkOffset - 4))); // "4" bytes reserved for checksum
+                if (chunkOffset > lastOffset)
+                {
+                    lastOffset = chunkOffset;
+                    long nextChunkOffset = offset + 8 == chunkOffsetsSize
+                                           ? compressedFileLength
+                                           : chunkOffsets.getLong(offset + 8);
+                    consumer.accept(chunkOffset, (int) (nextChunkOffset - chunkOffset - 4)); // "4" bytes reserved for checksum
+                }
             }
         }
+    }
 
-        return offsets.toArray(new Chunk[offsets.size()]);
+    /**
+     * @param sections sections in the uncompressed file, sorted by position and not overlapping each other
+     * @return the number of chunks {@link #forEachChunkForSections} visits for the given sections
+     */
+    public int getChunkCountForSections(Collection<SSTableReader.PartitionPositionBounds> sections)
+    {
+        int[] count = new int[1];
+        forEachChunkForSections(sections, (offset, length) -> count[0]++);
+        return count[0];
+    }
+
+    /**
+     * @param sections Collection of sections in uncompressed file, sorted by position and not overlapping each other
+     * @return Array of chunks which corresponds to given sections of uncompressed file, sorted by chunk offset
+     */
+    public Chunk[] getChunksForSections(Collection<SSTableReader.PartitionPositionBounds> sections)
+    {
+        Chunk[] chunks = new Chunk[getChunkCountForSections(sections)];
+        int[] idx = new int[1];
+        forEachChunkForSections(sections, (offset, length) -> chunks[idx[0]++] = new Chunk(offset, length));
+        return chunks;
     }
 
     public static class Writer extends Transactional.AbstractTransactional implements Transactional

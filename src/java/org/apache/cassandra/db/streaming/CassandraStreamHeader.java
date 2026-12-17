@@ -233,7 +233,9 @@ public class CassandraStreamHeader
                             .withSSTableLevel(sstableLevel)
                             .withEstimatedKeys(estimatedKeys)
                             .withSections(sections)
-                            .withCompressionInfo(compressionInfo)
+                            // the entire sstable reader streams the -CompressionInfo.db component as is, and it holds on to this header
+                            // until the stream is done; senders which are not aware of that still send the chunks
+                            .withCompressionInfo(isEntireSSTable ? null : compressionInfo)
                             .withSerializationHeader(header)
                             .withComponentManifest(manifest)
                             .isEntireSSTable(isEntireSSTable)
